@@ -1,0 +1,17 @@
+{{- $canonical := "" -}}
+{{- if and (not .Params.canonical) (or .IsHome (and .IsSection (eq .Type "blog"))) -}}
+  {{- /* Initialize the same paginator Hextra's blog template will use. */ -}}
+  {{- $list := site.Params.blog.list -}}
+  {{- $pages := partial "utils/sort-pages" (dict "page" . "by" $list.sortBy "order" $list.sortOrder) -}}
+  {{- $pager := .Paginate $pages ($list.pagerSize | default 10) -}}
+  {{- if gt $pager.PageNumber 1 -}}
+    {{- $canonical = $pager.URL | strings.TrimPrefix "/" | absURL -}}
+  {{- end -}}
+{{- end -}}
+{{- $head := partial "site/hextra-head.html" . -}}
+{{- with $canonical -}}
+  {{- $old := printf `<link rel="canonical" href="%s" itemprop="url" />` ($.Permalink | htmlEscape) -}}
+  {{- $new := printf `<link rel="canonical" href="%s" itemprop="url" />` (. | htmlEscape) -}}
+  {{- $head = replace $head $old $new -}}
+{{- end -}}
+{{- $head | safeHTML -}}

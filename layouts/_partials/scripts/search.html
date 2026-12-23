@@ -1,0 +1,12 @@
+{{- /* Use Hextra's generated search index and scripts with a pinned browser-loaded
+       FlexSearch bundle. Hugo does not need network access to build the site. */ -}}
+{{- if site.Params.search.enable | default true -}}
+  <script defer src="https://cdn.jsdelivr.net/npm/flexsearch@0.8.143/dist/flexsearch.bundle.min.js" integrity="sha384-nF5zcLTw2AL8AtWrcOf95Tr1ccytTwZKXfUQfBWbuPcXydRoW1FIZCkjyrTrkC9W" crossorigin="anonymous"></script>
+  {{- range slice "flexsearch" "search-dialog" -}}
+    {{- $script := resources.Get (printf "js/%s.js" .) | resources.ExecuteAsTemplate (printf "%s.%s.js" $.Language.Lang .) $ -}}
+    {{- if hugo.IsProduction -}}
+      {{- $script = $script | minify | fingerprint -}}
+    {{- end -}}
+    <script defer src="{{ $script.RelPermalink }}" integrity="{{ $script.Data.Integrity }}"></script>
+  {{- end -}}
+{{- end -}}

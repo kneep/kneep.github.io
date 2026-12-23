@@ -1,0 +1,11 @@
+{{- if .IsHome -}}
+  <p>{{ site.Params.description }}</p>
+{{- else if and .IsPage (eq .Section "posts") -}}
+  {{ partial "tags.html" (dict "context" .) }}
+  {{- with .GetTerms "series" }}
+    <p>系列：
+      {{- range . }} <a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}
+    </p>
+  {{- end }}
+  <p><small>除非另有说明，本文采用 <a rel="license" href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a> 许可。</small></p>
+{{- end -}}

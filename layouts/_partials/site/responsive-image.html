@@ -1,0 +1,21 @@
+{{- $attributes := "" -}}
+{{- with . -}}
+  {{- if in (slice "image/jpeg" "image/png" "image/webp") .MediaType.Type -}}
+    {{- $attributes = printf `width="%d" height="%d"` .Width .Height -}}
+    {{- if gt .Width 640 -}}
+      {{- $image := . -}}
+      {{- $candidates := slice -}}
+      {{- range slice 480 768 1200 1600 -}}
+        {{- if lt . $image.Width -}}
+          {{- $variant := $image.Resize (printf "%dx webp q82" .) -}}
+          {{- $candidates = $candidates | append (printf "%s %dw" ($variant.RelPermalink | htmlEscape) .) -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if le .Width 1600 -}}
+        {{- $candidates = $candidates | append (printf "%s %dw" (.RelPermalink | htmlEscape) .Width) -}}
+      {{- end -}}
+      {{- $attributes = printf `%s srcset="%s" sizes="(min-width: 832px) 768px, calc(100vw - 48px)"` $attributes (delimit $candidates ", ") -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return $attributes -}}

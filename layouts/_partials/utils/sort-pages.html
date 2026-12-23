@@ -1,0 +1,7 @@
+{{- /* Keep Hextra's sorting unchanged; only substitute the source section
+       for home. The original list template still paginates the home page. */ -}}
+{{- $args := . -}}
+{{- if .page.IsHome -}}
+  {{- $args = merge . (dict "page" (site.GetPage "/posts")) -}}
+{{- end -}}
+{{- return (partial "site/hextra-sort-pages.html" $args) -}}

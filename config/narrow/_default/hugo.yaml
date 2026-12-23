@@ -1,0 +1,140 @@
+baseURL: "https://kneep.top"
+title: "尼普学种花"
+theme: "narrow"
+enableRobotsTXT: true
+locale: "zh-Hans"
+defaultContentLanguage: "zh-cn"
+timeZone: "Asia/Shanghai"
+hasCJKLanguage: true
+enableEmoji: true
+enableGitInfo: true
+dock: "scroll"
+
+pagination:
+  pagerSize: 6
+
+taxonomies:
+  category: categories
+  tag: tags
+  series: series
+
+params:
+  description: "种花、旅行、写代码"
+  keywords: ["旅行", "自驾", "计算机科学", "代码", "操作系统"]
+  defaultAuthor: "Alvin Cao"
+  language: "zh-Hans"
+  shortName: "尼普学种花"
+  header:
+    sticky: true
+    logo:
+      image: "/favicon.svg"
+      link: "/"
+    showThemeSwitch: true
+    showDarkModeSwitch: true
+    showLanguageSwitch: false
+    languageSwitchMode: dropdown
+  favicon:
+    svg: "/favicon.svg"
+  author:
+    name: "Alvin Cao"
+    title: "一个手艺人的自我记录"
+    description: "种花、旅行、古法编程"
+    avatar: "/img/author.jpg"
+    social:
+      - name: "Email"
+        url: "mailto:alvin.cao@gmail.com"
+        icon: "email"
+  home:
+    recentPostsCount: 5
+  post:
+    showRelated: true
+    relatedPostsCount: 3
+    license:
+      show: true
+      author: Alvin Cao
+      name: "CC BY-NC-SA 4.0"
+      description: "This work is licensed under a Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License. Please attribute the source, use non-commercially, and maintain the same license."
+      url: "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+      displayName: "CC BY-NC-SA 4.0"
+  analytics:
+    enabled: true
+    google:
+      enabled: true
+      id: "G-D9SNZ16ZSE"
+  readingProgress:
+    enabled: true
+    height: 3
+    showOnHomepage: false
+    smoothScroll: true
+    hideOnComplete: false
+  colorScheme: default
+  themes:
+    default: {name: Default, order: 1}
+    claude: {name: Claude, order: 2}
+    bumblebee: {name: Bumblebee, order: 3}
+    emerald: {name: Emerald, order: 4}
+    nord: {name: Nord, order: 5}
+    sunset: {name: Sunset, order: 6}
+    abyss: {name: Abyss, order: 7}
+    dracula: {name: Dracula, order: 8}
+    amethyst: {name: Amethyst, order: 9}
+    slate: {name: Slate, order: 10}
+    twitter: {name: Twitter, order: 11}
+  codeblock:
+    collapse:
+      enabled: true
+      defaultState: expanded
+      autoCollapseLines: 30
+      autoCollapseHeight: 400
+      collapsedHeight: 120
+  gallery:
+    enabled: true
+    defaultLayout: justified
+    gap: 10
+    targetRowHeight: 200
+    lastRowBehavior: center
+    columnWidth: 200
+    columns: 4
+  lightbox:
+    enabled: true
+    bgOpacity: 0.8
+    showHideAnimationType: zoom
+    showAnimationDuration: 333
+    hideAnimationDuration: 333
+
+katex:
+  enable: true
+  delimiters:
+    - {left: '$$', right: '$$', display: true}
+    - {left: '$', right: '$', display: false}
+
+markup:
+  highlight:
+    codeFences: true
+    guessSyntax: true
+    lineNos: true
+    lineNumbersInTable: false
+    noClasses: false
+    tabWidth: 4
+  tableOfContents:
+    startLevel: 2
+    endLevel: 4
+    ordered: false
+
+outputs:
+  home: ["HTML", "RSS", "JSON", "WebAppManifest"]
+
+outputFormats:
+  WebAppManifest:
+    mediaType: "application/manifest+json"
+    baseName: site
+    isPlainText: true
+
+menus:
+  main:
+    - {name: 文章, pageRef: /posts, weight: 10, params: {icon: posts}}
+    - {name: 标签, pageRef: /tags, weight: 20, params: {icon: tags}}
+    - {name: 关于我, pageRef: /about, weight: 30, params: {icon: about}}
+    - {name: RSS, url: /index.xml, weight: 40, params: {icon: rss}}
+  social:
+    - {name: Email, url: "mailto:alvin.cao@gmail.com", weight: 40, params: {icon: email}}

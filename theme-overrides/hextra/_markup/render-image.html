@@ -1,0 +1,39 @@
+{{- $src := .Destination -}}
+{{- $url := urls.Parse $src -}}
+{{- $responsive := "" -}}
+{{- if and (not $url.Scheme) (not $url.Host) -}}
+  {{- $resource := .PageInner.Resources.Get (strings.TrimPrefix "./" $url.Path) -}}
+  {{- if hasPrefix $url.Path "/" -}}
+    {{- $resource = or $resource (resources.Get $url.Path) -}}
+  {{- end -}}
+  {{- with $resource -}}
+    {{- $src = .RelPermalink -}}
+    {{- with $url.RawQuery }}{{ $src = printf "%s?%s" $src . }}{{ end -}}
+    {{- with $url.Fragment }}{{ $src = printf "%s#%s" $src . }}{{ end -}}
+    {{- if not (or $.Attributes.width $.Attributes.height $.Attributes.srcset $.Attributes.sizes) -}}
+      {{- $responsive = partial "site/responsive-image.html" . -}}
+    {{- end -}}
+  {{- else -}}
+    {{- if hasPrefix $src "/" -}}
+      {{- $src = relURL (strings.TrimPrefix "/" $src) -}}
+    {{- else if and .Page.IsPage (not .Page.BundleType) (not (hasPrefix $src "../")) -}}
+      {{- $src = printf "../%s" $src -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $attrs := "" -}}
+{{- range $name, $value := .Attributes -}}
+  {{- if $value -}}
+    {{- $attrs = printf "%s %s=%q" $attrs $name ($value | htmlEscape) -}}
+  {{- end -}}
+{{- end -}}
+{{- $zoom := .Page.Param "imageZoom.enable" | default false -}}
+{{- if ne .Page.Params.imageZoom nil -}}
+  {{- if not (reflect.IsMap .Page.Params.imageZoom) -}}
+    {{- $zoom = .Page.Params.imageZoom -}}
+  {{- end -}}
+{{- end -}}
+{{- if $zoom }}{{ .Page.Store.Set "hasImageZoom" true }}{{ end -}}
+{{- if .Title }}<figure>{{ end -}}
+<img src="{{ $src | safeURL }}" alt="{{ .PlainText }}" {{ $responsive | safeHTMLAttr }} {{ $attrs | safeHTMLAttr }}{{ if $zoom }} data-zoomable{{ end }}{{ if site.Params.enableImageLazyLoading | default true }} loading="lazy"{{ end }}>
+{{- with .Title }}<figcaption>{{ . }}</figcaption></figure>{{ end -}}

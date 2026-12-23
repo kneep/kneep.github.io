@@ -2,4 +2,5 @@
 assets/jsconfig.json
 resources
 public
+/public-narrow/
 .hugo_build.lock

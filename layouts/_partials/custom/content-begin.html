@@ -1,0 +1,14 @@
+{{- if and .IsPage (eq .Section "posts") -}}
+  {{- with .Params.cover -}}
+    {{- $src := . -}}
+    {{- $resource := $.Resources.GetMatch $src -}}
+    {{- with $resource -}}
+      {{- $src = .RelPermalink -}}
+    {{- else -}}
+      {{- if hasPrefix $src "/" -}}
+        {{- $src = relURL (strings.TrimPrefix "/" $src) -}}
+      {{- end -}}
+    {{- end -}}
+    <img src="{{ $src }}" alt="{{ $.Params.coverAlt | default "" }}" {{ partial "site/responsive-image.html" $resource | safeHTMLAttr }}>
+  {{- end -}}
+{{- end -}}
