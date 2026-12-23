@@ -1,1 +1,618 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>内存模型 on 尼普学种花</title><link>https://kneep.top/tags/%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B/</link><description>Recent content in 内存模型 on 尼普学种花</description><generator>Hugo</generator><language>zh-Hans</language><lastBuildDate>Thu, 08 Oct 2026 09:21:50 +0800</lastBuildDate><atom:link href="https://kneep.top/tags/%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B/index.xml" rel="self" type="application/rss+xml"/><item><title>ARMv8 宽松内存模型：允许哪些指令重排</title><link>https://kneep.top/posts/memory-model/relaxed-model/</link><pubDate>Mon, 01 Sep 2025 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/relaxed-model/</guid><description>从具体执行场景理解 ARMv8 宽松内存模型允许的指令重排</description></item><item><title>TSO 内存模型：写缓冲、写读乱序与 Bypassing</title><link>https://kneep.top/posts/memory-model/total-store-order/</link><pubDate>Sat, 15 Mar 2025 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/total-store-order/</guid><description>从写缓冲出发，理解 x86 TSO 允许的写读乱序和 Bypassing</description></item><item><title>顺序一致性（SC）：用四种执行顺序理解内存模型</title><link>https://kneep.top/posts/memory-model/sequential-consistency/</link><pubDate>Fri, 10 May 2024 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/sequential-consistency/</guid><description>用四种多核执行顺序解释顺序一致性，以及哪些结果符合 SC</description></item><item><title>什么是内存模型：从多核读写顺序开始</title><link>https://kneep.top/posts/memory-model/introduction/</link><pubDate>Tue, 07 May 2024 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/introduction/</guid><description>从一个双核读写问题开始，理解内存模型约束的对象和意义</description></item></channel></rss>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>尼普学种花 – 内存模型</title><link>https://kneep.top/tags/%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B/</link><description>Recent content in 内存模型 on 尼普学种花</description><generator>Hugo -- gohugo.io</generator><language>zh-cn</language><lastBuildDate>Mon, 01 Sep 2025 00:00:00 +0800</lastBuildDate><atom:link href="https://kneep.top/tags/%E5%86%85%E5%AD%98%E6%A8%A1%E5%9E%8B/index.xml" rel="self" type="application/rss+xml"/><item><title>ARMv8 宽松内存模型：允许哪些指令重排</title><link>https://kneep.top/posts/memory-model/relaxed-model/</link><pubDate>Mon, 01 Sep 2025 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/relaxed-model/</guid><description>
+&lt;h2 data-hextra-search-id="介绍"&gt;介绍&lt;span class="hx:absolute hx:-mt-20" id="介绍"&gt;&lt;/span&gt;
+&lt;a href="#%e4%bb%8b%e7%bb%8d" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;在 TSO 这一篇中谈到过，给内存模型松绑，有助于硬件设计上实现更多的优化，TSO 对 SC 的一种顺序进行了松绑。如果我们进一步松绑，有机会带来更多的优化。比如，在分析 TSO 的优化的时候有一个场景，写指令发生在读指令之前，但生效却在之后，因为中间加了一层缓存。对于写指令来说，这个缓存是先进先出的（FIFO），因为对于 TSO 来说，写之间的顺序是强制的。如果我们松绑了写之间的顺序，那么这个缓存就没必要是先进先出，这样会带来更多的优化机会。本篇我们介绍宽松的内存模型，有不少处理器都采用了这种模型，为了叙述方便，我们就把它统称为 RMC（Relaxed Memory Model）。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="场景分析"&gt;场景分析&lt;span class="hx:absolute hx:-mt-20" id="场景分析"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e5%88%86%e6%9e%90" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;考虑以下代码：&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;data1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;data2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S3&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;flag&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;SET&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;flag&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;B1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="k"&gt;if&lt;/span&gt; &lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;!=&lt;/span&gt; &lt;span class="n"&gt;SET&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt; &lt;span class="k"&gt;goto&lt;/span&gt; &lt;span class="n"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;data1&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L3&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r3&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;data2&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;如果你熟悉操作系统，那么很可能已经看出，&lt;code&gt;flag&lt;/code&gt;就是一个自旋锁（spinlock）。这个锁的作用，就是确保&lt;code&gt;r2&lt;/code&gt;和&lt;code&gt;r3&lt;/code&gt;都能得到&lt;code&gt;NEW&lt;/code&gt;值。&lt;/p&gt;
+&lt;p&gt;要使&lt;code&gt;r2&lt;/code&gt;得到&lt;code&gt;NEW&lt;/code&gt;，那么以下执行序列必须得到保证：&lt;code&gt;S1 -&amp;gt; S3 -&amp;gt; L1 -&amp;gt; L2&lt;/code&gt;。同理，要使&lt;code&gt;r3&lt;/code&gt;得到&lt;code&gt;NEW&lt;/code&gt;，则&lt;code&gt;S2 -&amp;gt; S3 -&amp;gt; L1 -&amp;gt; L3&lt;/code&gt;。在 SC 和 TSO 两种内存模型下，这都可以得到保证。但是，SC 和 TSO 还额外保证了&lt;code&gt;S1 -&amp;gt; S2&lt;/code&gt;和&lt;code&gt;L2 -&amp;gt; L3&lt;/code&gt;，&lt;strong&gt;这种保证是没有必要的&lt;/strong&gt;，所以我们有了第三种内存模型 RMC。&lt;/p&gt;
+&lt;p&gt;在 RMC 下，除了对同一地址的读写，其他的操作之间都是没有顺序保证的，所以上面的场景是无法产生预期效果的，我们还是需要借助 FENCE 来保证顺序：&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;data1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;data2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;F2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;FENCE&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S3&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;flag&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;SET&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;flag&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;B1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="k"&gt;if&lt;/span&gt; &lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;!=&lt;/span&gt; &lt;span class="n"&gt;SET&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt; &lt;span class="k"&gt;goto&lt;/span&gt; &lt;span class="n"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;F2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;FENCE&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;data1&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L3&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r3&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;data2&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;&lt;img src="https://kneep.top/posts/memory-model/relaxed-model/img/rmc1.svg" alt="宽松内存模型中允许多种指令重排的执行场景" loading="lazy"&gt;&lt;/p&gt;
+&lt;h2 data-hextra-search-id="形式化定义"&gt;形式化定义&lt;span class="hx:absolute hx:-mt-20" id="形式化定义"&gt;&lt;/span&gt;
+&lt;a href="#%e5%bd%a2%e5%bc%8f%e5%8c%96%e5%ae%9a%e4%b9%89" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;先来定义&lt;code&gt;FENCE&lt;/code&gt;，和 TSO 是一样的：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;Load -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;S(a) &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;Store -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p L(a)&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m L(a)&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p S(a)&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m S(a)&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;RMC 要求保证对同一地址的操作顺序：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;如果&lt;code&gt;L1(a) &amp;lt;p L2(a)&lt;/code&gt;，则&lt;code&gt;L1(a) &amp;lt;m L2(a)&lt;/code&gt;（同一地址&lt;code&gt;Load -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果&lt;code&gt;L(a) &amp;lt;p S(a)&lt;/code&gt;，则&lt;code&gt;L(a) &amp;lt;m S(a)&lt;/code&gt;（同一地址&lt;code&gt;Load -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果&lt;code&gt;S1(a) &amp;lt;p S2(a)&lt;/code&gt;，则&lt;code&gt;S1(a) &amp;lt;m S2(a)&lt;/code&gt;（同一地址&lt;code&gt;Store-&amp;gt;Store&lt;/code&gt;）&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;至于同一地址&lt;code&gt;Store-&amp;gt;Load&lt;/code&gt;的规则，和 TSO 是一样的：
+针对同一内存地址，读（&lt;code&gt;Load&lt;/code&gt;）会得到 &lt;code&gt;&amp;lt;m&lt;/code&gt; 中最近一次写（&lt;code&gt;Store&lt;/code&gt;）的值，或者同一处理器上一个尚位于 Write Buffer 中的值：&lt;/p&gt;
+&lt;span class="katex-display"&gt;&lt;span class="katex"&gt;&lt;span class="katex-mathml"&gt;&lt;math xmlns="http://www.w3.org/1998/Math/MathML" display="block"&gt;&lt;semantics&gt;&lt;mrow&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo&gt;=&lt;/mo&gt;&lt;mi&gt;M&lt;/mi&gt;&lt;mi&gt;A&lt;/mi&gt;&lt;msub&gt;&lt;mi&gt;X&lt;/mi&gt;&lt;mrow&gt;&lt;mo&gt;&amp;lt;&lt;/mo&gt;&lt;mi&gt;m&lt;/mi&gt;&lt;/mrow&gt;&lt;/msub&gt;&lt;mo stretchy="false"&gt;{&lt;/mo&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi mathvariant="normal"&gt;∣&lt;/mi&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &amp;lt;m &lt;/mtext&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo stretchy="false"&gt;}&lt;/mo&gt;&lt;mtext&gt; or &lt;/mtext&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &amp;lt;p &lt;/mtext&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;/mrow&gt;&lt;annotation encoding="application/x-tex"&gt;
+{L(a) = MAX_{&amp;lt;m} \{ S(a)\ |\ S(a) \text{ &amp;lt;m } L(a)\} \text{ or } S(a) \text{ &amp;lt;p } L(a)}
+&lt;/annotation&gt;&lt;/semantics&gt;&lt;/math&gt;&lt;/span&gt;&lt;span class="katex-html" aria-hidden="true"&gt;&lt;span class="katex-base"&gt;&lt;span class="katex-strut" style="height:1em;vertical-align:-0.25em;"&gt;&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mrel"&gt;=&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.109em;"&gt;M&lt;/span&gt;&lt;span class="mord mathnormal"&gt;A&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal" style="margin-right:0.0785em;"&gt;X&lt;/span&gt;&lt;span class="msupsub"&gt;&lt;span class="vlist-t vlist-t2"&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.2274em;"&gt;&lt;span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"&gt;&lt;span class="pstrut" style="height:2.7em;"&gt;&lt;/span&gt;&lt;span class="katex-sizing reset-size6 size3 mtight"&gt;&lt;span class="mord mtight"&gt;&lt;span class="mrel mtight"&gt;&amp;lt;&lt;/span&gt;&lt;span class="mord mathnormal mtight"&gt;m&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-s"&gt;​&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.1774em;"&gt;&lt;span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="mopen"&gt;{&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord"&gt;∣&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; &amp;lt;m &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)}&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; or &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; &amp;lt;p &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;p&gt;除此以外，其他的顺序没有保证。&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: center"&gt;&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Load 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Store 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;RMW 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;FENCE 2&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Load 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Store 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;B&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;RMW 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;A&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;FENCE 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;这里引入了一个新的符号 &lt;strong&gt;A&lt;/strong&gt;，代表了仅保证对相同地址的操作的顺序。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="总结"&gt;总结&lt;span class="hx:absolute hx:-mt-20" id="总结"&gt;&lt;/span&gt;
+&lt;a href="#%e6%80%bb%e7%bb%93" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;在这种内存模型下，编程变得更困难了。&lt;/p&gt;
+&lt;p&gt;程序员需要想清楚很多事情，人为地把一个个&lt;code&gt;FENCE&lt;/code&gt;码放在代码的合适位置，确保实现出来的逻辑真正符合设计意图。同时，&lt;code&gt;FENCE&lt;/code&gt;是有成本的，所以又要反过来思考哪些地方不需要&lt;code&gt;FENCE&lt;/code&gt;，避免滥用。总结起来一句话——用最少的&lt;code&gt;FENCE&lt;/code&gt;实现完全正确的代码逻辑。&lt;/p&gt;
+&lt;p&gt;在嵌入式领域中最流行的 ARM 处理器就属于这类模型。&lt;/p&gt;</description></item><item><title>TSO 内存模型：写缓冲、写读乱序与 Bypassing</title><link>https://kneep.top/posts/memory-model/total-store-order/</link><pubDate>Sat, 15 Mar 2025 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/total-store-order/</guid><description>
+&lt;h2 data-hextra-search-id="介绍"&gt;介绍&lt;span class="hx:absolute hx:-mt-20" id="介绍"&gt;&lt;/span&gt;
+&lt;a href="#%e4%bb%8b%e7%bb%8d" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;从&lt;a href="https://kneep.top/posts/memory-model/sequential-consistency/"&gt;本系列第二篇文章&lt;/a&gt;中我们可以看出，SC 这种内存模型，优点是符合直觉，符合直觉非常重要，它意味着写代码不容易犯错。但是，它同时又束缚了处理器设计者的手脚，无法运用可能的优化手段来提升处理器性能。&lt;/p&gt;
+&lt;p&gt;本文中，我们来给 SC 稍微松松绑。什么情况下需要松绑呢？先来看下面的场景。
+&lt;img src="https://kneep.top/posts/memory-model/total-store-order/img/tso1.svg" alt="处理器通过 Write Buffer 写入缓存一致性内存系统" loading="lazy"&gt;&lt;/p&gt;
+&lt;p&gt;在这个场景中，core 0 将数据写入内存中，core 1 将数据从内存中读出。略有不同的是，在 core 0 和内存之间加了一个 write buffer。为什么要加这个缓冲？我们可以注意到，图中的内存系统写的是 Cache-Coherent Memory System，因为缓存的存在，多核处理器的缓存之间需要通过某种协议来确保&lt;strong&gt;所有处理器通过缓存看到的内存内容是一致且有效的&lt;/strong&gt;，只有被写的地址的内容出于缓存一致（Cache-Coherent）的状态，写指令才能被执行。而实施这种缓存一致性协议是需要花费时间的，所以写指令经常需要等待。加了这个缓冲，处理器可以先把写指令提交到缓存中，等到它对应的地址处于一致状态时，再把写指令取出执行，提升了写的性能。&lt;/p&gt;
+&lt;p&gt;但是，这也带来了副作用。因为数据从进入 write buffer 到出来，也是需要时间的。Core 1 同时在读内存的内容，如果它读取的内容与 core 0 写的内容无关，那么皆大欢喜。但如果 core 1 必须读到 core 0 刚刚写入的内容呢？这就有点复杂了。从图上可以看到，假设从上到下代表了时间轴，那么 core 0 的写操作虽然发生在 core 1 的读操作之前，但它写的内容真正进入内存，却发生在读操作之后。也就是说，core 1 没有读到它想要的值。更糟糕的是，程序员通常很难意识到这里有问题，因为它违反了直觉。&lt;/p&gt;
+&lt;p&gt;同时，当读和写是操作同一地址的时候，无论写指令是否还在缓冲中，后面的读指令都能读到最新的值，这种现象称为 bypassing。&lt;/p&gt;
+&lt;p&gt;Total Store Order（TSO），我们要介绍的第二种内存模型，它和 SC 的主要区别就是允许上面这种特性带来的乱序。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="场景分析"&gt;场景分析&lt;span class="hx:absolute hx:-mt-20" id="场景分析"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e5%88%86%e6%9e%90" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;因为 TSO 的大部分特性和 SC 相同，我们仅仅讨论差别的两个特性：写读乱序、bypassing。&lt;/p&gt;
+&lt;h3 data-hextra-search-id="场景一"&gt;场景一&lt;span class="hx:absolute hx:-mt-20" id="场景一"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e4%b8%80" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;写读乱序我们继续使用&lt;a href="https://kneep.top/posts/memory-model/sequential-consistency/"&gt;本系列第二篇文章&lt;/a&gt;中的例子，再次把伪代码列如下：&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;在场景四中，我们构造了如下的执行序列：
+&lt;img src="https://kneep.top/posts/memory-model/total-store-order/img/sc4.svg" alt="在 TSO 中允许出现的 Store Load 乱序执行场景" loading="lazy"&gt;
+我们之前提到，因为&lt;code&gt;S2 &amp;lt;p L2&lt;/code&gt;，但是同时&lt;code&gt;L2 &amp;lt;m S2&lt;/code&gt;，所以它是不符合 SC 的。它造成了&lt;code&gt;(r1, r2) == (0, 0)&lt;/code&gt;这个非常不符合直觉的结果。&lt;/p&gt;
+&lt;p&gt;现在我们知道它的出处了，它就是我们上面分析的 write buffer 的场景，虽然不符合 SC，但它是符合 TSO 的。&lt;code&gt;S2: y = NEW;&lt;/code&gt;这个写操作虽然是最早发生（更准确地应该称为「提交」），但因为 write buffer 的存在，它的生效发生了延迟。&lt;/p&gt;
+&lt;h3 data-hextra-search-id="场景二"&gt;场景二&lt;span class="hx:absolute hx:-mt-20" id="场景二"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e4%ba%8c" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;下面我们为 TSO 构造了一个更复杂点的例子来说明 bypassing：&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L3&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r3&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L4&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r4&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div
+data-alert="warning" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;问题&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;程序运行后，有没有可能&lt;code&gt;(r1, r3) == (NEW, NEW)&lt;/code&gt;且&lt;code&gt;(r2, r4) == (0, 0)&lt;/code&gt;？&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;答案是&lt;strong&gt;有可能&lt;/strong&gt;。
+&lt;img src="https://kneep.top/posts/memory-model/total-store-order/img/tso2.svg" alt="TSO 中两个处理器发生 Bypassing 的执行序列" loading="lazy"&gt;&lt;/p&gt;
+&lt;p&gt;从这个执行序列可以看出，&lt;code&gt;r1&lt;/code&gt;能得到&lt;code&gt;NEW&lt;/code&gt;值，哪怕&lt;code&gt;NEW&lt;/code&gt;尚未实际进入&lt;code&gt;x&lt;/code&gt;的内存位置，原因就是这两条指令操作的是同一地址，存在 bypassing 效应，红点即为 bypassing 发生处。同理&lt;code&gt;r3&lt;/code&gt;也一样。&lt;/p&gt;
+&lt;p&gt;bypassing 是符合直觉的，因为我们直观上认为，同一处理器写出去的值，无论是否真正进入内存，处理器自己理应知道最新的值。就像你可以欺骗别人，但骗不了自己。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="形式化定义"&gt;形式化定义&lt;span class="hx:absolute hx:-mt-20" id="形式化定义"&gt;&lt;/span&gt;
+&lt;a href="#%e5%bd%a2%e5%bc%8f%e5%8c%96%e5%ae%9a%e4%b9%89" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;我们在 SC 的形式化定义基础之上，看看 TSO 的定义有什么区别。&lt;/p&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;所有处理器按照它们的&lt;code&gt;&amp;lt;p&lt;/code&gt;把读（&lt;code&gt;Load&lt;/code&gt;）写（&lt;code&gt;Store&lt;/code&gt;）指令插入到&lt;code&gt;&amp;lt;m&lt;/code&gt;中，不管这些指令是否针对同一内存地址（&lt;code&gt;a == b&lt;/code&gt; 或 &lt;code&gt;a != b&lt;/code&gt; 都适用），具体包括四种情况：
+&lt;ol&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Load -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p S(b)&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m S(b)&lt;/code&gt;（&lt;code&gt;Load -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;S(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Store -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;&lt;del&gt;如果 &lt;code&gt;S(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Store -&amp;gt; Load&lt;/code&gt;）&lt;/del&gt;&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;div
+data-alert="caution" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;变更一：Write Buffer 效应，使 &lt;code&gt;Store -&amp;gt; Load&lt;/code&gt; 的顺序无法保证&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;针对同一内存地址，读（&lt;code&gt;Load&lt;/code&gt;）会得到 &lt;code&gt;&amp;lt;m&lt;/code&gt; 中最近一次写（&lt;code&gt;Store&lt;/code&gt;）的值，或者同一处理器上一个尚位于 Write Buffer 中的值：&lt;/li&gt;
+&lt;/ul&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;pre&gt;&lt;code&gt;L(a) = Max&amp;lt;m { S(a) | S(a) &amp;lt;m L(a) } 或 S(a) &amp;lt;p L(a)&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;span class="katex-display"&gt;&lt;span class="katex"&gt;&lt;span class="katex-mathml"&gt;&lt;math xmlns="http://www.w3.org/1998/Math/MathML" display="block"&gt;&lt;semantics&gt;&lt;mrow&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo&gt;=&lt;/mo&gt;&lt;mi&gt;M&lt;/mi&gt;&lt;mi&gt;A&lt;/mi&gt;&lt;msub&gt;&lt;mi&gt;X&lt;/mi&gt;&lt;mrow&gt;&lt;mo&gt;&amp;lt;&lt;/mo&gt;&lt;mi&gt;m&lt;/mi&gt;&lt;/mrow&gt;&lt;/msub&gt;&lt;mo stretchy="false"&gt;{&lt;/mo&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi mathvariant="normal"&gt;∣&lt;/mi&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &amp;lt;m &lt;/mtext&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo stretchy="false"&gt;}&lt;/mo&gt;&lt;mtext&gt; or &lt;/mtext&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &amp;lt;p &lt;/mtext&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;/mrow&gt;&lt;annotation encoding="application/x-tex"&gt;
+{L(a) = MAX_{&amp;lt;m} \{ S(a)\ |\ S(a) \text{ &amp;lt;m } L(a)\} \text{ or } S(a) \text{ &amp;lt;p } L(a)}
+&lt;/annotation&gt;&lt;/semantics&gt;&lt;/math&gt;&lt;/span&gt;&lt;span class="katex-html" aria-hidden="true"&gt;&lt;span class="katex-base"&gt;&lt;span class="katex-strut" style="height:1em;vertical-align:-0.25em;"&gt;&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mrel"&gt;=&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.109em;"&gt;M&lt;/span&gt;&lt;span class="mord mathnormal"&gt;A&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal" style="margin-right:0.0785em;"&gt;X&lt;/span&gt;&lt;span class="msupsub"&gt;&lt;span class="vlist-t vlist-t2"&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.2274em;"&gt;&lt;span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"&gt;&lt;span class="pstrut" style="height:2.7em;"&gt;&lt;/span&gt;&lt;span class="katex-sizing reset-size6 size3 mtight"&gt;&lt;span class="mord mtight"&gt;&lt;span class="mrel mtight"&gt;&amp;lt;&lt;/span&gt;&lt;span class="mord mathnormal mtight"&gt;m&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-s"&gt;​&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.1774em;"&gt;&lt;span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="mopen"&gt;{&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord"&gt;∣&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; &amp;lt;m &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)}&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; or &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt; &amp;lt;p &lt;/span&gt;&lt;/span&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;p&gt;&lt;code&gt;S(a) &amp;lt;p L(a)&lt;/code&gt;是指针对同一地址的最新一个写指令。&lt;/p&gt;
+&lt;div
+data-alert="caution" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;变更二：对地址&lt;code&gt;a&lt;/code&gt;的&lt;code&gt;Load&lt;/code&gt;，要么读到&lt;code&gt;&amp;lt;m&lt;/code&gt;中的最新值，要么读到&lt;code&gt;&amp;lt;p&lt;/code&gt;中的最新值，而且后者优先。&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;hr&gt;
+&lt;ul&gt;
+&lt;li&gt;引入新的&lt;code&gt;FENCE&lt;/code&gt;指令，其特性满足以下规则：
+&lt;ol&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;Load -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;S(a) &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;Store -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p FENCE&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m FENCE&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; FENCE&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p L(a)&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m L(a)&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;FENCE &amp;lt;p S(a)&lt;/code&gt;，则 &lt;code&gt;FENCE &amp;lt;m S(a)&lt;/code&gt; （&lt;code&gt;FENCE -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;code&gt;FENCE&lt;/code&gt;的原意是「栅栏」，这是一个非常形象的词汇，它的作用是代码执行序列分割成上下两部分，上半部内部，顺序无法保证，下半部内部，顺序也无法保证。但是，上半部的指令一定会在下半部的指令之前生效。&lt;/p&gt;
+&lt;p&gt;由于 TSO 只破坏了一条 SC 的规则，它实际只需要规则 2 和 4 就可以了。但为了方便后续学习更多的内存模型，我们把完整的 FENCE 规则都放在这里。&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: center"&gt;&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Load 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Store 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;RMW 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;FENCE 2&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Load 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Store 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;B&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;RMW 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;FENCE 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Yes&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;粗体的字代表了 TSO 相对 SC 变化的点，其中 &lt;strong&gt;B&lt;/strong&gt; 代表了：针对同一内存地址的&lt;code&gt;Store-&amp;gt;Load&lt;/code&gt;的需要 bypassing，其他情况则顺序无法保证。&lt;/p&gt;
+&lt;p&gt;在第一个场景中，我们看到结果可能出现&lt;code&gt;(r1, r2) == (0, 0)&lt;/code&gt;，现在我们来看下，有了&lt;code&gt;FENCE&lt;/code&gt;指令后，如何确保这个有违直觉的结果不再出现。&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;FENCE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="n"&gt;FENCE&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;在这里，&lt;code&gt;FENCE&lt;/code&gt;强制了&lt;code&gt;S1-&amp;gt;L1&lt;/code&gt;和&lt;code&gt;S2-&amp;gt;L2&lt;/code&gt;的顺序，使得&lt;code&gt;(r1, r2) == (0, 0)&lt;/code&gt;不会再出现。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="总结"&gt;总结&lt;span class="hx:absolute hx:-mt-20" id="总结"&gt;&lt;/span&gt;
+&lt;a href="#%e6%80%bb%e7%bb%93" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;SC 是最符合直觉的内存模型，TSO 也接近直觉，它能提供更好的性能，代价是无法保证&lt;code&gt;Store-&amp;gt;Load&lt;/code&gt;的顺序，程序员必须意识到这里需要&lt;code&gt;FENCE&lt;/code&gt;，没有系统学习过这个主题的程序员很容易在这里犯错。&lt;/p&gt;
+&lt;p&gt;&lt;a href="https://dl.acm.org/doi/10.1145/1785414.1785443" target="_blank" rel="noopener"&gt;据信&lt;/a&gt;，Intel 和 AMD 的 x86 处理器用的内存模型是 TSO。&lt;/p&gt;</description></item><item><title>顺序一致性（SC）：用四种执行顺序理解内存模型</title><link>https://kneep.top/posts/memory-model/sequential-consistency/</link><pubDate>Fri, 10 May 2024 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/sequential-consistency/</guid><description>
+&lt;p&gt;本文介绍第一种内存模型 SC，它是最符合直觉的内存模型，也是理解其他模型的基础。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="介绍"&gt;介绍&lt;span class="hx:absolute hx:-mt-20" id="介绍"&gt;&lt;/span&gt;
+&lt;a href="#%e4%bb%8b%e7%bb%8d" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;SC 是「Sequential Consistency」的缩写，意思就是「顺序一致性」，后面我们提到它的时候，方便起见，后文均简称为 SC。它是 Leslie Lamport 在 1979 年发表的论文「&lt;a href="https://www.microsoft.com/en-us/research/uploads/prod/2016/12/How-to-Make-a-Multiprocessor-Computer-That-Correctly-Executes-Multiprocess-Programs.pdf" target="_blank" rel="noopener"&gt;How to Make a Multiprocessor Computer That Correctly Executes Multiprocess Programs&lt;/a&gt;」中提出来的。Leslie Lamport 是一位了不起的计算机科学家，他更广为人知的成就是：一、因为在分布式系统方面的卓越贡献获得了 2013 年的图灵奖；二、LaTex 的作者。&lt;/p&gt;
+&lt;p&gt;我们来看看 Leslie 是怎么说的：&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;… the result of any execution is the same as if the operations of all the processors were executed in some sequential order, and the operations of each individual processor appear in this sequence in the order specified by its program.&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;p&gt;这句话够晦涩的，有一种「看不懂，但大受震撼」的感觉。我们来解构一下，有三个要点。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;程序执行是有某种全局顺序的&lt;/strong&gt;。注意，这不是说多核上每次执行顺序都一样。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;在这种全局顺序中，每个处理器上的指令的执行顺序，跟单个处理器上程序指定的顺序一致&lt;/strong&gt;。比如，在&lt;a href="https://kneep.top/posts/memory-model/introduction/"&gt;本系列第一篇文章&lt;/a&gt;中的例子，&lt;code&gt;C1&lt;/code&gt;上指定了先执行&lt;code&gt;S1&lt;/code&gt;，后执行&lt;code&gt;L1&lt;/code&gt;，那么，无论&lt;code&gt;C1&lt;/code&gt;和&lt;code&gt;C2&lt;/code&gt;并行执行最终会产生什么样的全局顺序，在这种全局顺序中，&lt;code&gt;S1&lt;/code&gt;始终会在&lt;code&gt;L1&lt;/code&gt;前面，但它们中间可能会插入别的处理器的指令。如果我们没有讲这个例子，那么这听起来就像一句废话，看了这个例子后再来看这句话，会发现它是值得深入思考的。&lt;/p&gt;
+&lt;p&gt;言下之意，&lt;strong&gt;不同处理器之间的指令顺序，是无法保证的&lt;/strong&gt;。也就是说，&lt;code&gt;S1&lt;/code&gt;和&lt;code&gt;S2&lt;/code&gt;谁先谁后，是不确定的。&lt;/p&gt;
+&lt;p&gt;当然，这里既然讨论的是内存模型，那么，这些指令通常是跟操作共享内存有关的指令。如果不同处理器上的指令，不产生其他处理器能看到的效果，那么也就不在我们的讨论范围内了。&lt;/p&gt;
+&lt;p&gt;SC 这种内存模型，是最符合大多数程序员直觉的。大多数程序员都觉得单核上的执行顺序应该跟程序指定的一样，然后多核之间的执行顺序是无法确定的。&lt;/p&gt;
+&lt;h2 data-hextra-search-id="场景分析"&gt;场景分析&lt;span class="hx:absolute hx:-mt-20" id="场景分析"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e5%88%86%e6%9e%90" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;下面，我们基于上篇文章的伪代码来详细解释 SC：&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;说明如下：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;x 和 y 是共享内存中的变量&lt;/li&gt;
+&lt;li&gt;所有 r 是 CPU 本地变量（寄存器）&lt;/li&gt;
+&lt;li&gt;L 和 S 代表读（Load）和写（Store）&lt;/li&gt;
+&lt;li&gt;x、y 初始值都是 0&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;另外，我们要约定一些定义和助记符：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;程序指定内存操作在单个处理上的执行顺序——Program Order，记为&lt;code&gt;&amp;lt;p&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;所有处理器的内存操作在内存中生效的顺序——Memory Order，记为&lt;code&gt;&amp;lt;m&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;op1&lt;/code&gt;在 Program Order 早于&lt;code&gt;op2&lt;/code&gt;发生，记作&lt;code&gt;op1 &amp;lt;p op2&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;op1&lt;/code&gt;在 Memory Order 早于&lt;code&gt;op2&lt;/code&gt;发生，记作&lt;code&gt;op1 &amp;lt;m op2&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 data-hextra-search-id="场景一"&gt;场景一&lt;span class="hx:absolute hx:-mt-20" id="场景一"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e4%b8%80" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;第一个例子的执行如下图：
+&lt;figure&gt;&lt;img src="https://kneep.top/posts/memory-model/sequential-consistency/img/sc1.svg" alt="顺序一致性场景一：两组写读操作依次执行" loading="lazy"&gt;&lt;figcaption&gt;场景一&lt;/figcaption&gt;&lt;/figure&gt;
+先来看两个处理器上的 Program Order 的情况：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;在&lt;code&gt;C1 &amp;lt;p&lt;/code&gt;上的执行序列是&lt;code&gt;S1-&amp;gt;L1&lt;/code&gt;，也就是说&lt;code&gt;S1 &amp;lt;p L1&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;在&lt;code&gt;C2 &amp;lt;p&lt;/code&gt;上的执行序列是&lt;code&gt;S2-&amp;gt;L2&lt;/code&gt;，也就是说&lt;code&gt;S2 &amp;lt;p L2&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;再来看实际产生的 Memory Order 的情况：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;最终体现在&lt;code&gt;&amp;lt;m&lt;/code&gt;中的顺序为&lt;code&gt;S1-&amp;gt;L1-&amp;gt;S2-&amp;gt;L2&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;意味着&lt;code&gt;S1 &amp;lt;m L1&lt;/code&gt;，它和&lt;code&gt;S1 &amp;lt;p L1&lt;/code&gt;是一致的&lt;/li&gt;
+&lt;li&gt;同时意味着&lt;code&gt;S2 &amp;lt;m L2&lt;/code&gt;，它和&lt;code&gt;S2 &amp;lt;p L2&lt;/code&gt;也是一致的&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;现在我们可以下结论：&lt;/p&gt;
+&lt;div
+data-alert="tip" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;场景一是符合 SC 的，运行结果是&lt;code&gt;(r1, r2) == (0, NEW)&lt;/code&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;h3 data-hextra-search-id="场景二"&gt;场景二&lt;span class="hx:absolute hx:-mt-20" id="场景二"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e4%ba%8c" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;第二个场景的执行如下图：
+&lt;figure&gt;&lt;img src="https://kneep.top/posts/memory-model/sequential-consistency/img/sc2.svg" alt="顺序一致性场景二：处理器二先完成写读操作" loading="lazy"&gt;&lt;figcaption&gt;场景二&lt;/figcaption&gt;&lt;/figure&gt;
+我们可以得出类似的结论：&lt;/p&gt;
+&lt;div
+data-alert="tip" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;场景二是符合 SC 的，运行结果是&lt;code&gt;(r1, r2) == (NEW, 0)&lt;/code&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;h3 data-hextra-search-id="场景三"&gt;场景三&lt;span class="hx:absolute hx:-mt-20" id="场景三"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e4%b8%89" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;第三个场景的执行如下图：
+&lt;figure&gt;&lt;img src="https://kneep.top/posts/memory-model/sequential-consistency/img/sc3.svg" alt="顺序一致性场景三：两个处理器的操作交错执行" loading="lazy"&gt;&lt;figcaption&gt;场景三&lt;/figcaption&gt;&lt;/figure&gt;
+在这个例子中，在单个处理器上连续的指令，在实际执行的时候发生了交错（&lt;code&gt;S1&lt;/code&gt;和&lt;code&gt;L1&lt;/code&gt;之间隔着&lt;code&gt;S2&lt;/code&gt;，&lt;code&gt;S2&lt;/code&gt;和&lt;code&gt;L2&lt;/code&gt;之间隔着&lt;code&gt;L1&lt;/code&gt;），这在现实场景中很常见，但是如果我们对照 SC 的特性，依然可以得到以下结论：&lt;/p&gt;
+&lt;div
+data-alert="tip" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;场景三是符合 SC 的，运行结果是&lt;code&gt;(r1, r2) == (NEW, NEW)&lt;/code&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;h3 data-hextra-search-id="场景四"&gt;场景四&lt;span class="hx:absolute hx:-mt-20" id="场景四"&gt;&lt;/span&gt;
+&lt;a href="#%e5%9c%ba%e6%99%af%e5%9b%9b" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h3&gt;&lt;p&gt;最后一个场景的执行如下图：
+&lt;figure&gt;&lt;img src="https://kneep.top/posts/memory-model/sequential-consistency/img/sc4.svg" alt="不符合顺序一致性的场景四：读操作早于对应写操作生效" loading="lazy"&gt;&lt;figcaption&gt;场景四&lt;/figcaption&gt;&lt;/figure&gt;
+这个场景就有点不一样了，因为&lt;code&gt;S2 &amp;lt;p L2&lt;/code&gt;，但是同时&lt;code&gt;L2 &amp;lt;m S2&lt;/code&gt;，所以我们可以得出结论：&lt;/p&gt;
+&lt;div
+data-alert="caution" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;结论&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;场景四是&lt;strong&gt;不符合 SC&lt;/strong&gt; 的，运行结果是&lt;code&gt;(r1, r2) == (0, 0)&lt;/code&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;h2 data-hextra-search-id="形式化定义"&gt;形式化定义&lt;span class="hx:absolute hx:-mt-20" id="形式化定义"&gt;&lt;/span&gt;
+&lt;a href="#%e5%bd%a2%e5%bc%8f%e5%8c%96%e5%ae%9a%e4%b9%89" class="subheading-anchor" aria-label="此章节的永久链接"&gt;&lt;/a&gt;&lt;/h2&gt;&lt;p&gt;经过了这四个执行场景的分析，是时候给 SC 下一个形式化定义了。所谓形式化定义，就是用类似数学符号的语言，做逻辑严密的定义。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;所有处理器按照它们的&lt;code&gt;&amp;lt;p&lt;/code&gt;把读（&lt;code&gt;Load&lt;/code&gt;）写（&lt;code&gt;Store&lt;/code&gt;）指令插入到&lt;code&gt;&amp;lt;m&lt;/code&gt;中，不管这些指令是否针对同一内存地址（&lt;code&gt;a == b&lt;/code&gt; 或 &lt;code&gt;a != b&lt;/code&gt; 都适用），具体包括四种情况：
+&lt;ol&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Load -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;L(a) &amp;lt;p S(b)&lt;/code&gt;，则 &lt;code&gt;L(a) &amp;lt;m S(b)&lt;/code&gt;（&lt;code&gt;Load -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;S(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Store -&amp;gt; Store&lt;/code&gt;）&lt;/li&gt;
+&lt;li&gt;如果 &lt;code&gt;S(a) &amp;lt;p L(b)&lt;/code&gt;，则 &lt;code&gt;S(a) &amp;lt;m L(b)&lt;/code&gt;（&lt;code&gt;Store -&amp;gt; Load&lt;/code&gt;）&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/li&gt;
+&lt;li&gt;针对同一内存地址，读（&lt;code&gt;Load&lt;/code&gt;）总是能得到 &lt;code&gt;&amp;lt;m&lt;/code&gt; 中最近一次写（&lt;code&gt;Store&lt;/code&gt;）的值：&lt;/li&gt;
+&lt;/ul&gt;
+&lt;span class="katex-display"&gt;&lt;span class="katex"&gt;&lt;span class="katex-mathml"&gt;&lt;math xmlns="http://www.w3.org/1998/Math/MathML" display="block"&gt;&lt;semantics&gt;&lt;mrow&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo&gt;=&lt;/mo&gt;&lt;mi&gt;M&lt;/mi&gt;&lt;mi&gt;A&lt;/mi&gt;&lt;msub&gt;&lt;mi&gt;X&lt;/mi&gt;&lt;mrow&gt;&lt;mo&gt;&amp;lt;&lt;/mo&gt;&lt;mi&gt;m&lt;/mi&gt;&lt;/mrow&gt;&lt;/msub&gt;&lt;mo stretchy="false"&gt;{&lt;/mo&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi mathvariant="normal"&gt;∣&lt;/mi&gt;&lt;mtext&gt; &lt;/mtext&gt;&lt;mi&gt;S&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mtext&gt; &amp;lt;m &lt;/mtext&gt;&lt;mi&gt;L&lt;/mi&gt;&lt;mo stretchy="false"&gt;(&lt;/mo&gt;&lt;mi&gt;a&lt;/mi&gt;&lt;mo stretchy="false"&gt;)&lt;/mo&gt;&lt;mo stretchy="false"&gt;}&lt;/mo&gt;&lt;/mrow&gt;&lt;annotation encoding="application/x-tex"&gt;
+{L(a) = MAX_{&amp;lt;m} \{ S(a)\ |\ S(a)\ \text{&amp;lt;m} \ L(a)\}}
+&lt;/annotation&gt;&lt;/semantics&gt;&lt;/math&gt;&lt;/span&gt;&lt;span class="katex-html" aria-hidden="true"&gt;&lt;span class="katex-base"&gt;&lt;span class="katex-strut" style="height:1em;vertical-align:-0.25em;"&gt;&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mrel"&gt;=&lt;/span&gt;&lt;span class="mspace" style="margin-right:0.2778em;"&gt;&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.109em;"&gt;M&lt;/span&gt;&lt;span class="mord mathnormal"&gt;A&lt;/span&gt;&lt;span class="mord"&gt;&lt;span class="mord mathnormal" style="margin-right:0.0785em;"&gt;X&lt;/span&gt;&lt;span class="msupsub"&gt;&lt;span class="vlist-t vlist-t2"&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.2274em;"&gt;&lt;span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"&gt;&lt;span class="pstrut" style="height:2.7em;"&gt;&lt;/span&gt;&lt;span class="katex-sizing reset-size6 size3 mtight"&gt;&lt;span class="mord mtight"&gt;&lt;span class="mrel mtight"&gt;&amp;lt;&lt;/span&gt;&lt;span class="mord mathnormal mtight"&gt;m&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-s"&gt;​&lt;/span&gt;&lt;/span&gt;&lt;span class="vlist-r"&gt;&lt;span class="vlist" style="height:0.1774em;"&gt;&lt;span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="mopen"&gt;{&lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord"&gt;∣&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord mathnormal" style="margin-right:0.0576em;"&gt;S&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord text"&gt;&lt;span class="mord"&gt;&amp;lt;m&lt;/span&gt;&lt;/span&gt;&lt;span class="mspace"&gt; &lt;/span&gt;&lt;span class="mord mathnormal"&gt;L&lt;/span&gt;&lt;span class="mopen"&gt;(&lt;/span&gt;&lt;span class="mord mathnormal"&gt;a&lt;/span&gt;&lt;span class="mclose"&gt;)}&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;p&gt;上面公式的意思是，对地址&lt;code&gt;a&lt;/code&gt;的&lt;code&gt;Load&lt;/code&gt;，读到的是在&lt;code&gt;&amp;lt;m&lt;/code&gt;中最新（Max）的一个对&lt;code&gt;a&lt;/code&gt;进行&lt;code&gt;Store&lt;/code&gt;的效果。&lt;/p&gt;
+&lt;p&gt;此外，这里除了&lt;code&gt;Load&lt;/code&gt;和&lt;code&gt;Store&lt;/code&gt;，我们要引入第三种读写指令——&lt;code&gt;RMW&lt;/code&gt;。&lt;code&gt;RMW&lt;/code&gt;代表&lt;code&gt;Read-&amp;gt;Modify-&amp;gt;Write&lt;/code&gt;，它通常用于这样一种场景：基于内存中某个变量的当前值来更新这个变量，比如把某个变量&lt;code&gt;++&lt;/code&gt;。通常，做这样的操作，需要三个步骤：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;把内存的值读到寄存器中；&lt;/li&gt;
+&lt;li&gt;对寄存器中的值进行运算；&lt;/li&gt;
+&lt;li&gt;把新的值写回内存。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;这三个步骤通常就是三条指令，所以这个过程是可以被打断的，从而产生「条件竞争」。而&lt;code&gt;RMW&lt;/code&gt;是一类「原子操作」，所谓「原子操作」是指不能再分的操作，它把这三个步骤用一条指令完成了，从而避免了「条件竞争」。我们把&lt;code&gt;RMW&lt;/code&gt;指令加入考虑，加上&lt;code&gt;Load&lt;/code&gt;和&lt;code&gt;Store&lt;/code&gt;，如果这三种指令中任取两个，分别记作&lt;code&gt;op 1&lt;/code&gt;和&lt;code&gt;op 2&lt;/code&gt;，且&lt;code&gt;op1 &amp;lt;p op2&lt;/code&gt;，那么下面表格中的&lt;code&gt;Yes&lt;/code&gt;就代表了&lt;code&gt;op1 &amp;lt;m op2&lt;/code&gt;成立的场景（本系列文章中都会采用这种记法，不再赘述）：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: center"&gt;&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Load 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;Store 2&lt;/th&gt;
+&lt;th style="text-align: center"&gt;RMW 2&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Load 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;Store 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: center"&gt;&lt;strong&gt;RMW 1&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;td style="text-align: center"&gt;Yes&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;当然，我们已经很清楚，对于 SC 这种模型来说，每种组合都是&lt;code&gt;Yes&lt;/code&gt;。好像没什么特别的，但我们后面会介绍更多的内存模型，都是使用这种分析方法，并以 SC 为参照对比，所以首先理解 SC，是理解其他内存模型的基础。&lt;/p&gt;</description></item><item><title>什么是内存模型：从多核读写顺序开始</title><link>https://kneep.top/posts/memory-model/introduction/</link><pubDate>Tue, 07 May 2024 00:00:00 +0800</pubDate><guid>https://kneep.top/posts/memory-model/introduction/</guid><description>
+&lt;p&gt;在讨论编程问题，尤其是在并发编程领域时，我们经常会遇到「内存模型」这个词，其英文通常为 &amp;ldquo;Memory Model&amp;rdquo; 或 &amp;ldquo;Memory Consistency Model&amp;rdquo;。理解「内存模型」的含义对于编写高效、稳定的计算机程序至关重要，但这并非易事。本系列文章旨在深入浅出地解释「内存模型」这一概念，特别是帮助嵌入式开发领域的软件工程师理解并掌握工作中必备的相关知识。&lt;/p&gt;
+&lt;p&gt;本篇作为开篇，我们将从一个简单的问题入手，介绍内存模型的基本概念。&lt;/p&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C1
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L1&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r1&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="hextra-code-block hx:relative hx:mt-6 hx:first:mt-0 hx:group/code"&gt;
+&lt;div&gt;&lt;div class="highlight"&gt;&lt;pre tabindex="0" class="chroma"&gt;&lt;code class="language-c" data-lang="c"&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="c1"&gt;// Core C2
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;S2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;y&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;NEW&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span class="line"&gt;&lt;span class="cl"&gt;&lt;span class="nl"&gt;L2&lt;/span&gt;&lt;span class="p"&gt;:&lt;/span&gt; &lt;span class="n"&gt;r2&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;x&lt;/span&gt;&lt;span class="p"&gt;;&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;/div&gt;&lt;div class="hextra-code-copy-btn-container hx:opacity-0 hx:transition hx:group-hover/code:opacity-100 hx:flex hx:gap-1 hx:absolute hx:m-[11px] hx:right-0 hx:top-0"&gt;
+&lt;button
+class="hextra-code-copy-btn hx:group/copybtn hx:cursor-pointer hx:transition-all hx:active:opacity-50 hx:bg-primary-700/5 hx:border hx:border-black/5 hx:text-gray-600 hx:hover:text-gray-900 hx:rounded-md hx:p-1.5 hx:dark:bg-primary-300/10 hx:dark:border-white/10 hx:dark:text-gray-400 hx:dark:hover:text-gray-50"
+title="复制代码"
+aria-label="复制代码"
+data-copied-label="已复制！"
+&gt;
+&lt;div class="hextra-copy-icon hx:group-[.copied]/copybtn:hidden hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;div class="hextra-success-icon hx:hidden hx:group-[.copied]/copybtn:block hx:pointer-events-none hx:h-4 hx:w-4"&gt;&lt;/div&gt;
+&lt;/button&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;以上代码采用类似 C 语言的伪代码，描述了两个处理器核上运行的指令。下面对其中使用的符号及初始条件进行说明：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;C1&lt;/code&gt;、&lt;code&gt;C2&lt;/code&gt; 代表处理器核（Core）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;L1&lt;/code&gt;、&lt;code&gt;L2&lt;/code&gt; 代表读指令（Load）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;S1&lt;/code&gt;、&lt;code&gt;S2&lt;/code&gt; 代表写指令（Store）&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;x&lt;/code&gt;、&lt;code&gt;y&lt;/code&gt; 代表存储在共享内存中的变量&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;r1&lt;/code&gt;、&lt;code&gt;r2&lt;/code&gt; 代表存储在处理器寄存器中的变量&lt;/li&gt;
+&lt;li&gt;所有变量的初始值都是 0&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;NEW&lt;/code&gt; 代表一个非 0 常量&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;（在本系列后续文章中，将沿用类似的表示方法，届时不再重复说明。）&lt;/p&gt;
+&lt;hr&gt;
+&lt;p&gt;现在，我们提出一个问题：&lt;/p&gt;
+&lt;div
+data-alert="warning" class="hextra-alert"
+&gt;
+&lt;p class="hextra-alert-title"&gt;&lt;svg height=16px class="hextra-alert-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"&gt;&lt;path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/&gt;&lt;/svg&gt;&lt;span class="hextra-alert-title-text"&gt;问题&lt;/span&gt;
+&lt;/p&gt;
+&lt;div class="hextra-alert-content"&gt;&lt;p&gt;程序运行后，&lt;code&gt;(r1, r2)&lt;/code&gt; 的值是否可能为 &lt;code&gt;(0, 0)&lt;/code&gt; ？&lt;/p&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;这个问题看似简单，通常的推理逻辑如下：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;r1 == 0&lt;/code&gt; 则说明 &lt;code&gt;y == 0&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;y == 0&lt;/code&gt; 则说明 &lt;code&gt;y = NEW&lt;/code&gt; 尚未执行&lt;/li&gt;
+&lt;li&gt;因此 &lt;code&gt;r2 = x&lt;/code&gt; 更不可能执行&lt;/li&gt;
+&lt;li&gt;综上，&lt;code&gt;(r1, r2) == (0, 0)&lt;/code&gt; 是不可能的&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;这种推理非常符合直觉，但它是否正确呢？答案是——取决于处理器的「内存模型」。事实上，上述推理的成立需要特定内存模型的保证。我们最基础的直觉是「先执行的指令，其结果先被观察到」，若硬件层面能够保证这一点，程序员就能省去不少麻烦。然而，这也会限制硬件实现者的优化空间。&lt;/p&gt;
+&lt;p&gt;在某些内存模型下，&lt;code&gt;(0, 0)&lt;/code&gt; 这个结果是可能出现的，因为它们允许对符合规则的指令进行重排，例如出现这样的执行序列：&lt;code&gt;L1 → L2 → S1 → S2&lt;/code&gt; 。为什么部分内存模型会允许这样的顺序呢？主要是为了赋予硬件实现者更大的自由度，以进行更多性能优化（优化的具体原理不在本文讨论范围）。然而，一方的「自由」往往意味着另一方的「不自由」。程序员可能会感到世界观崩塌，仿佛一切皆不可信。但实际情况并非如此糟糕，因为指令重排并非随意进行，而是遵循特定规则的。当程序中某些操作必须保持顺序时，处理器也提供了相应的工具来保证这一点。&lt;/p&gt;
+&lt;p&gt;不过无论如何，我们需要学习规则，并使用工具，才能达到目的，编程确实变难了。&lt;/p&gt;
+&lt;hr&gt;
+&lt;p&gt;至此，我们对「内存模型」已有了初步的直观认识。对于以下类型的程序：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;运行在某种 CPU 指令集上&lt;/li&gt;
+&lt;li&gt;在多个 CPU 核上执行多个线程&lt;/li&gt;
+&lt;li&gt;多个线程对共享内存进行读写操作&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;我们自然会提出：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;硬件实现者可以对这类读写指令做哪些优化？规则是什么？&lt;/li&gt;
+&lt;li&gt;软件开发者可以信赖哪些假设？不能信赖哪些？又该如何保证关键操作的执行顺序？&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;定义并澄清上述问题的规则，就构成了所谓的「内存模型」。它为 CPU 设计者、编译器开发者、操作系统工程师以及应用程序员等不同角色提供了统一的协作框架。&lt;/p&gt;
+&lt;p&gt;从下一篇文章开始，我们将逐一介绍几种主流的内存模型。&lt;/p&gt;</description></item></channel></rss>
